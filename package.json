@@ -1,6 +1,6 @@
 {
   "name": "lettuce-mcp",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "mcpName": "au.com.primitiveai/lettuce",
   "description": "Let us check first. Approvals, time limits and receipts for what your AI agent does through MCP.",
   "type": "module",
