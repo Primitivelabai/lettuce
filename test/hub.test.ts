@@ -128,3 +128,29 @@ describe('ApprovalHub', () => {
     assert.equal(leases.listActive().length, 0);
   });
 });
+
+describe('ApprovalHub close', () => {
+  it('tells open pages the session ended and denies what was waiting', async () => {
+    const hub = new ApprovalHub({ serverName: 'end', leases: new LeaseManager(), openBrowser: false });
+    await hub.start();
+    const waiting = hub.createApprovalHandler()({
+      server: 'end',
+      tool: 'push_files',
+      args: {},
+      rule: { tools: ['push_*'], action: 'ask', lease_options: ['once'] },
+      timeoutMs: 5_000,
+    });
+    const res = await fetch(`http://127.0.0.1:${hub.port}/api/events?k=${hub.key}`);
+    const reader = res.body!.getReader();
+    await reader.read(); // the first snapshot
+    await hub.close();
+    let rest = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      rest += new TextDecoder().decode(value);
+    }
+    assert.match(rest, /^event: ended$/m);
+    assert.deepEqual(await waiting, { approved: false, reason: 'lettuce stopped' });
+  });
+});

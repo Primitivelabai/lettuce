@@ -45,6 +45,7 @@ h2 { font-size: 14px; }
 .count { background: var(--mint); color: #13110e; font-size: 11px; border-radius: 3px; padding: 0 6px; }
 .banner { display: flex; gap: 10px; background: var(--warn-bg); border-left: 3px solid var(--warn-line); padding: 10px 12px; border-radius: 3px; }
 .banner small { display: block; color: var(--muted); }
+.banner.done { background: var(--ok-bg); border-left-color: var(--ok-line); }
 .note { border: 1px solid var(--line); background: var(--card); border-radius: 4px; padding: 9px 12px; color: var(--muted); }
 .note.ok { border-color: var(--ok-line); background: var(--ok-bg); color: var(--ink); }
 .card {
@@ -110,6 +111,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) +
 const SERVER = document.body.dataset.server;
 let state = { pending: [], leases: [] };
 let online = true;
+let ended = false;
 let flash = null;
 let flashTimer = 0;
 const open = new Set();
@@ -161,7 +163,9 @@ function render() {
     ? (document.activeElement.dataset.d || "") + "|" + (document.activeElement.dataset.id || document.activeElement.dataset.more || "") + "|" + document.activeElement.id : null;
   $("status").className = online ? "status" : "status off";
   $("status").innerHTML = "<i></i>" + (online ? "connected" : "offline");
-  $("lost").hidden = online;
+  $("lost").hidden = online || ended;
+  $("ended").hidden = !ended;
+  if (ended) { $("status").className = "status off"; $("status").innerHTML = "<i></i>ended"; }
   const n = state.pending.length;
   $("count").textContent = n;
   $("count").hidden = n === 0;
@@ -246,7 +250,13 @@ if (!key) {
 } else {
   const events = new EventSource("/api/events?k=" + encodeURIComponent(key));
   events.onmessage = (e) => { state = JSON.parse(e.data); online = true; render(); };
-  events.onerror = () => { online = false; render(); };
+  events.addEventListener("ended", () => {
+    ended = true;
+    state = { pending: [], leases: [] };
+    events.close();
+    render();
+  });
+  events.onerror = () => { if (ended) return; online = false; render(); };
   events.onopen = () => { online = true; render(); };
   setInterval(tick, 1000);
   render();
@@ -272,6 +282,7 @@ export function renderHtml(nonce: string, serverName: string): string {
     <span id="status" class="status"><i></i>connected</span>
   </header>
   <div id="app">
+    <div id="ended" class="banner done" role="status" hidden><span>&#10003;</span><div>This session has ended.<small>The agent has stopped, so nothing more will ask here. You can close this tab.</small></div></div>
     <div id="lost" class="banner" role="alert" hidden><span>&#9873;</span><div>Lost touch with lettuce. Is the agent still running?<small>Answers are paused until it is back.</small></div></div>
     <h1>Waiting for you <span id="count" class="count" hidden>0</span></h1>
     <div id="flash" aria-live="polite"></div>

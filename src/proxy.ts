@@ -151,6 +151,8 @@ export class McpStdioProxy {
       leases: LeaseManager;
       ledger: ReceiptLedger;
       onApprovalNeeded: ApprovalHandler;
+      /** Runs (at most 1 s) before lettuce exits, e.g. to tell the approval page the session ended. */
+      onShutdown?: () => Promise<void>;
     },
   ) {}
 
@@ -207,15 +209,23 @@ export class McpStdioProxy {
     const redactor = SecretVault.createRedactingTransform(this.config.secretValues ?? []);
     child.stderr.pipe(redactor).pipe(process.stderr);
 
+    let exiting = false;
+    const exit = (code: number) => {
+      if (exiting) return;
+      exiting = true;
+      const done = () => process.exit(code);
+      setTimeout(done, 1000).unref();
+      (this.config.onShutdown?.() ?? Promise.resolve()).then(done, done);
+    };
     const cleanup = (code = 0) => {
       if (!child.killed) child.kill('SIGTERM');
-      process.exit(code);
+      exit(code);
     };
 
     process.on('SIGINT', () => cleanup(0));
     process.on('SIGTERM', () => cleanup(0));
     process.stdin.on('end', () => cleanup(0));
-    child.on('exit', (code) => process.exit(code ?? 0));
+    child.on('exit', (code) => exit(code ?? 0));
 
     const writeToHost = (msg: JsonRpcMessage) => {
       process.stdout.write(`${JSON.stringify(msg)}\n`);

@@ -81,9 +81,11 @@ export class ApprovalHub {
 
   public async close(): Promise<void> {
     this.removeHubFile();
-    for (const c of this.sseClients) c.end();
     for (const p of this.pending.values()) p.resolve({ approved: false, reason: 'lettuce stopped' });
     this.pending.clear();
+    // Tell open pages the session is over (not lost), so they stop waiting for answers.
+    for (const c of this.sseClients) c.end(`event: ended\ndata: {}\n\n`);
+    this.sseClients.clear();
     await new Promise<void>((resolve) => (this.server ? this.server.close(() => resolve()) : resolve()));
   }
 

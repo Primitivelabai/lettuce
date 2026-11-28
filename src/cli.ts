@@ -177,6 +177,7 @@ async function runWrap(args: string[]): Promise<void> {
     leases,
     ledger,
     onApprovalNeeded: hub.createApprovalHandler(),
+    onShutdown: () => hub.close(),
   }).start();
 }
 
