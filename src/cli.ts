@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, watchFile, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
-import { dirname, join } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import { isDeepStrictEqual } from 'node:util';
 import { ApprovalHub } from './hub.js';
 import { LeaseManager } from './leases.js';
 import { defaultPolicyPath, hubsDir, receiptsPath } from './paths.js';
@@ -10,6 +12,16 @@ import { PolicyEvaluator } from './policy.js';
 import { McpStdioProxy } from './proxy.js';
 import { ReceiptLedger } from './receipts.js';
 import { SecretVault } from './secrets.js';
+import {
+  applyToFile,
+  findConfigs,
+  listServers,
+  readConfig,
+  type Server,
+  unwrapEntry,
+  wrappedPolicy,
+  wrapEntry,
+} from './setup.js';
 import type { ReceiptEntry } from './types.js';
 
 const POLICY_FILE = 'lettuce.yaml';
@@ -42,6 +54,9 @@ rules:
 const HELP = `lettuce: let us check before your agent acts.
 
   lettuce init                                    Make a starter lettuce.yaml here
+  lettuce setup [--yes] [--dry-run]                Protect your local MCP servers
+  lettuce undo [--yes]                            Remove lettuce from your MCP configs
+  lettuce status                                  Show protection, rules and receipts
   lettuce demo                                    Try an approval in your browser
   lettuce wrap [--policy file] [--name n] -- <cmd> [args]
                                                   Wrap an MCP server that runs over stdio
@@ -319,11 +334,144 @@ async function runRevoke(): Promise<void> {
   console.log(`Ended ${total} active approval(s) across ${reached} running server(s).`);
 }
 
+function configError(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function showPolicy(server: Server): void {
+  const explicit = wrappedPolicy(server.entry);
+  const start = typeof server.entry.cwd === 'string' ? server.entry.cwd : process.cwd();
+  const local = resolve(start, POLICY_FILE);
+  const fallback = defaultPolicyPath();
+  const path = explicit ? resolve(start, explicit) : existsSync(local) ? local : resolve(fallback);
+  const label = explicit ?? `${POLICY_FILE} in the folder the app starts in, else ${fallback}`;
+  console.log(`    Policy: ${label}`);
+  if (!explicit || !isAbsolute(explicit)) console.log(`    Checking from ${resolve(start)}.`);
+  try {
+    new PolicyEvaluator(path);
+    console.log(`    Loads: ${path}`);
+  } catch (err) {
+    console.log(`    Can't load ${path}: ${configError(err)}`);
+  }
+}
+
+function showConfigs(policies = false) {
+  const configs = findConfigs({
+    home: homedir(),
+    appData: process.env.APPDATA ?? '',
+    cwd: process.cwd(),
+    platform: process.platform,
+  });
+  if (!configs.length) console.log('No MCP configs found.');
+  return configs.flatMap((config) => {
+    console.log(`${config.app}: ${config.path}`);
+    try {
+      const servers = listServers(readConfig(config.path));
+      for (const server of servers) {
+        const location = server.location[0] === 'projects' ? ` (${server.location[1]})` : '';
+        const note = server.status === 'remote' ? " (can't wrap remote servers yet)" : '';
+        console.log(`  ${server.name}${location}: ${server.status}${note}`);
+        if (policies && server.status === 'wrapped') showPolicy(server);
+      }
+      return [{ ...config, servers }];
+    } catch (err) {
+      console.error(`  ${configError(err)}`);
+      return [];
+    }
+  });
+}
+
+async function changeProtection(args: string[], undo = false): Promise<void> {
+  const dryRun = !undo && args.includes('--dry-run');
+  const policy = undo || dryRun ? resolve(defaultPolicyPath()) : resolve(ensureDefaultPolicy());
+  const configs = showConfigs();
+  const rl =
+    dryRun || args.includes('--yes')
+      ? undefined
+      : createInterface({ input: process.stdin, output: process.stdout });
+  const answers = rl?.[Symbol.asyncIterator]();
+  const apps = new Set<string>();
+  try {
+    for (const { app, path, servers } of configs) {
+      const updates = new Map<string, { original: Server['entry']; next: Server['entry'] }>();
+      for (const server of servers) {
+        if (server.status !== (undo ? 'wrapped' : 'stdio')) continue;
+        const project = server.location[0] === 'projects' ? ` (${server.location[1]})` : '';
+        const label = `${app} › ${server.name}${project}`;
+        try {
+          const next = undo ? unwrapEntry(server.entry) : wrapEntry(server.entry, server.name, policy);
+          if (dryRun) {
+            console.log(`Would protect ${label}.`);
+            continue;
+          }
+          if (rl && answers) {
+            rl.setPrompt(`${undo ? 'Remove protection from' : 'Protect'} ${label}? [Y/n] `);
+            rl.prompt();
+            const answer = await answers.next();
+            if (answer.done || !/^(?:y(?:es)?)?$/i.test(answer.value.trim())) continue;
+          }
+          updates.set(JSON.stringify(server.location), { original: server.entry, next });
+        } catch (err) {
+          console.error(`${label}: ${configError(err)}`);
+        }
+      }
+      if (!updates.size) continue;
+      try {
+        const backup = applyToFile(path, (server) => {
+          const update = updates.get(JSON.stringify(server.location));
+          if (!update) return;
+          if (!isDeepStrictEqual(server.entry, update.original)) {
+            throw new Error('A server changed while waiting for an answer. Try again.');
+          }
+          return update.next;
+        });
+        if (backup) {
+          console.log(`Changed ${path}. Backup: ${backup}`);
+          apps.add(app.replace(/ \(project\)$/, ''));
+        }
+      } catch (err) {
+        console.error(`${path}: ${configError(err)}`);
+      }
+    }
+  } finally {
+    rl?.close();
+  }
+  if (!apps.size) console.log('No configs changed.');
+  if (!undo) console.log(`Your rules: ${policy}. Edit it to change what's allowed, asked or never.`);
+  if (apps.size) console.log(`Restart ${[...apps].join(', ')} so they pick up the change.`);
+}
+
+function runStatus(): void {
+  showConfigs(true);
+  const path = receiptsPath();
+  const lines = existsSync(path)
+    ? readFileSync(path, 'utf8')
+        .split('\n')
+        .filter((line) => line.trim())
+    : [];
+  let latest = 'none';
+  if (lines.length) {
+    try {
+      const entry = JSON.parse(lines[lines.length - 1]) as ReceiptEntry;
+      latest = entry.ts ?? 'unknown';
+    } catch {
+      latest = 'unknown (invalid receipt)';
+    }
+  }
+  console.log(`Receipts: ${lines.length}. Latest: ${latest}.`);
+}
+
 async function main(): Promise<void> {
   const [command, ...rest] = process.argv.slice(2);
   switch (command) {
     case 'init':
       return runInit();
+    case 'setup':
+      return changeProtection(rest);
+    case 'undo':
+      return changeProtection(rest, true);
+    case 'status':
+      return runStatus();
     case 'secret':
       return runSecret(rest);
     case 'wrap':

@@ -63,7 +63,12 @@ describe('lettuce wrap', () => {
 
   it('passes initialize on and names receipts after the connecting client', async () => {
     const res = await send(
-      { jsonrpc: '2.0', id: 0, method: 'initialize', params: { clientInfo: { name: 'claude-code\u0007', version: '1' } } },
+      {
+        jsonrpc: '2.0',
+        id: 0,
+        method: 'initialize',
+        params: { clientInfo: { name: 'claude-code\u0007', version: '1' } },
+      },
       0,
     );
     assert.deepEqual(res.result?.serverInfo, { name: 'fake' });

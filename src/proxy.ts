@@ -132,7 +132,13 @@ export function checkHostMessage(parsed: unknown): HostMessageCheck {
 
   if (PASS_THROUGH_METHODS.has(method)) return { kind: 'forward', msg };
   if (QUIET_UNSUPPORTED_METHODS.has(method)) {
-    return { ...(reject(id, -32601, `lettuce doesn't pass on "${method}".`, method) as Extract<HostMessageCheck, { kind: 'reject' }>), quiet: true };
+    return {
+      ...(reject(id, -32601, `lettuce doesn't pass on "${method}".`, method) as Extract<
+        HostMessageCheck,
+        { kind: 'reject' }
+      >),
+      quiet: true,
+    };
   }
   return reject(id, -32601, `lettuce doesn't pass on "${method}".`, method);
 }
@@ -162,7 +168,13 @@ export class McpStdioProxy {
   private learnClientName(params: unknown): void {
     if (this.config.agentName) return;
     const info = isPlainObject(params) && isPlainObject(params.clientInfo) ? params.clientInfo : undefined;
-    const name = typeof info?.name === 'string' ? info.name.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 64) : '';
+    const name =
+      typeof info?.name === 'string'
+        ? info.name
+            .replace(/[\u0000-\u001f\u007f]/g, '')
+            .trim()
+            .slice(0, 64)
+        : '';
     if (name) this.agent = name;
   }
 

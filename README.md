@@ -22,6 +22,16 @@ Your agent just tried to `push_files` to main. Did you mean to let it?
 
 Works with Claude Code, Cursor, Gemini CLI and anything else that runs MCP servers over stdio.
 
+## Set up
+
+```bash
+npx lettuce-mcp setup
+```
+
+lettuce finds your MCP configs and asks which local servers to protect. Remote servers stay as they are.
+Use `--dry-run` to preview the changes, or `--yes` to protect every local server.
+You can also [wrap a server by hand](#wrap-a-server).
+
 ## Try it
 
 ```bash
@@ -41,7 +51,7 @@ When the agent wants to change something, a small page opens in your browser. No
 
 ## Wrap a server
 
-Put `lettuce-mcp wrap` in front of the server's command in `.mcp.json`, `claude_desktop_config.json` or your Cursor MCP settings:
+Instead of running `setup`, put `lettuce-mcp wrap` in front of the server's command in `.mcp.json`, `claude_desktop_config.json` or your Cursor MCP settings:
 
 ```json
 {
@@ -102,6 +112,9 @@ lettuce says no when it isn't sure:
 ## Commands
 
 ```bash
+lettuce setup [--yes] [--dry-run] # protect local MCP servers
+lettuce undo [--yes]             # remove lettuce from your MCP configs
+lettuce status                  # show protection, rules and receipts
 lettuce init             # make a starter lettuce.yaml here
 lettuce demo             # try an approval in your browser
 lettuce secret set NAME  # save a token in your system's secret storage
