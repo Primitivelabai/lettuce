@@ -41,6 +41,13 @@ export const PASS_THROUGH_METHODS = new Set([
   'logging/setLevel',
 ]);
 
+/**
+ * Newer protocol housekeeping a client may try before falling back to `initialize`.
+ * lettuce answers "method not found" (as an older server would) without writing a denial
+ * receipt: nothing reaches the server and no tool runs, so it isn't a decision about the agent.
+ */
+export const QUIET_UNSUPPORTED_METHODS = new Set(['server/discover']);
+
 /** Notifications an MCP client may send. Anything else is refused. */
 export const PASS_THROUGH_NOTIFICATIONS = new Set([
   'notifications/initialized',
@@ -52,7 +59,7 @@ export const PASS_THROUGH_NOTIFICATIONS = new Set([
 export type HostMessageCheck =
   | { kind: 'forward'; msg: JsonRpcMessage }
   | { kind: 'call'; msg: JsonRpcMessage; id: RpcId; tool: string; args: Record<string, unknown> }
-  | { kind: 'reject'; id: RpcId | null; code: number; message: string; label: string };
+  | { kind: 'reject'; id: RpcId | null; code: number; message: string; label: string; quiet?: boolean };
 
 const isId = (v: unknown): v is RpcId =>
   (typeof v === 'string' && v.length > 0) || (typeof v === 'number' && Number.isFinite(v));
@@ -124,6 +131,9 @@ export function checkHostMessage(parsed: unknown): HostMessageCheck {
   }
 
   if (PASS_THROUGH_METHODS.has(method)) return { kind: 'forward', msg };
+  if (QUIET_UNSUPPORTED_METHODS.has(method)) {
+    return { ...(reject(id, -32601, `lettuce doesn't pass on "${method}".`, method) as Extract<HostMessageCheck, { kind: 'reject' }>), quiet: true };
+  }
   return reject(id, -32601, `lettuce doesn't pass on "${method}".`, method);
 }
 
@@ -131,7 +141,8 @@ export class McpStdioProxy {
   constructor(
     private readonly config: {
       serverName: string;
-      agentName: string;
+      /** Set by --agent or LETTUCE_AGENT. Without it, the client's own name from `initialize` is used. */
+      agentName?: string;
       upstreamCommand: string;
       upstreamArgs: string[];
       upstreamEnv?: Record<string, string>;
@@ -143,6 +154,16 @@ export class McpStdioProxy {
     },
   ) {}
 
+  private agent?: string;
+
+  /** Names receipts after the client that connected (clientInfo.name), unless --agent was given. */
+  private learnClientName(params: unknown): void {
+    if (this.config.agentName) return;
+    const info = isPlainObject(params) && isPlainObject(params.clientInfo) ? params.clientInfo : undefined;
+    const name = typeof info?.name === 'string' ? info.name.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 64) : '';
+    if (name) this.agent = name;
+  }
+
   private record(
     tool: string,
     args: unknown,
@@ -150,7 +171,7 @@ export class McpStdioProxy {
     extra: Partial<ReceiptEntry> = {},
   ): void {
     this.config.ledger.record({
-      agent: this.config.agentName,
+      agent: this.agent ?? this.config.agentName ?? 'mcp-client',
       server: this.config.serverName,
       tool,
       args,
@@ -227,11 +248,12 @@ export class McpStdioProxy {
 
       const check = checkHostMessage(parsed);
       if (check.kind === 'forward') {
+        if (check.msg.method === 'initialize') this.learnClientName(check.msg.params);
         writeToUpstream(check.msg);
         return;
       }
       if (check.kind === 'reject') {
-        this.recordDenial(check.label, parsed, 'denied_invalid_request');
+        if (!check.quiet) this.recordDenial(check.label, parsed, 'denied_invalid_request');
         deny(check.id, check.code, check.message);
         return;
       }

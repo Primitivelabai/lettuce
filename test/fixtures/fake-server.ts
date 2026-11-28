@@ -9,7 +9,9 @@ rl.on('line', (line) => {
     process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 'batch', result: { ranBatch: true } }) + '\n');
     return;
   }
-  if (msg.method === 'tools/list') {
+  if (msg.method === 'initialize') {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { serverInfo: { name: 'fake' } } }) + '\n');
+  } else if (msg.method === 'tools/list') {
     process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { tools } }) + '\n');
   } else if (msg.method === 'tools/call') {
     process.stdout.write(

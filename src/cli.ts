@@ -148,7 +148,7 @@ async function runWrap(args: string[]): Promise<void> {
 
   let policyPath = '';
   let serverName = upstreamCmd;
-  let agentName = process.env.LETTUCE_AGENT ?? 'mcp-client';
+  let agentName: string | undefined = process.env.LETTUCE_AGENT || undefined;
 
   for (let i = 0; i < flagArgs.length; i++) {
     if (flagArgs[i] === '--policy' && flagArgs[i + 1]) policyPath = flagArgs[++i];
