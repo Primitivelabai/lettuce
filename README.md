@@ -151,3 +151,7 @@ lettuce is one of the small free tools at [punnet.dev](https://punnet.dev), made
 Want agents to sign in to websites without ever seeing your passwords? That's [Primitive Pass](https://primitivepass.com).
 
 Apache-2.0 licence. See [LICENSE](LICENSE).
+
+---
+
+<p align="center"><a href="https://github.com/Primitivelabai">primitive ai labs</a> · <a href="https://primitiveai.com.au/showcase">Project showcase</a> · <a href="https://primitiveai.com.au/science">Science</a></p>
